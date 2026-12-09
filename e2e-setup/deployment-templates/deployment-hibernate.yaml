@@ -12,8 +12,8 @@ deployment:
     scheduler_count: 1
     workspace_name: Deploy Action E2E
     deployment_type: STANDARD
-    cloud_provider: AWS
-    region: us-west-2
+    cloud_provider: GCP
+    region: us-central1
     default_task_pod_cpu: "0.25"
     default_task_pod_memory: 0.5Gi
     resource_quota_cpu: "10"
