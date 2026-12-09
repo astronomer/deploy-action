@@ -190,10 +190,14 @@ runs:
       run: |
         echo "The 'deploy-image' option is deprecated and will be removed in 1.0 release. Use 'deploy-type: image-and-dags' instead."
     - name: Install Astro CLI
+      env:
+        CLI_VERSION: ${{ inputs.cli-version }}
+        DEPLOY_TYPE: ${{ inputs.deploy-type }}
+        WAIT_TIME: ${{ inputs.wait-time }}
+        DAG_BUNDLE_NAME: ${{ inputs.dag-bundle-name }}
       run: |
 
         echo ::group::Install Astro CLI
-        CLI_VERSION=${{ inputs.cli-version }}
         # if Astro CLI is pre-installed, fetch it's version
         if command -v astro &> /dev/null; then
           # "astro version" commands returns the CLI version, its output is of the form: "Astro CLI Version: 1.29.0"
@@ -207,7 +211,7 @@ runs:
         fi
 
         # Check if the Astro CLI version is less than 1.28.1 for dbt-deploy
-        if [[ "${{ inputs.deploy-type }}" == "dbt" && $CLI_VERSION != "" ]]; then
+        if [[ "$DEPLOY_TYPE" == "dbt" && $CLI_VERSION != "" ]]; then
           REQUIRED_VERSION="1.28.1"
           CURRENT_VERSION="${CLI_VERSION}"
           if ! semver -r ">${REQUIRED_VERSION}" "${CURRENT_VERSION}"; then
@@ -217,7 +221,7 @@ runs:
         fi
 
         # Check if the Astro CLI version is less than 1.21.0 for image-only deploy
-        if [[ "${{ inputs.deploy-type }}" == "image-only" && $CLI_VERSION != "" ]]; then
+        if [[ "$DEPLOY_TYPE" == "image-only" && $CLI_VERSION != "" ]]; then
           REQUIRED_VERSION="1.21.0"
           CURRENT_VERSION="${CLI_VERSION}"
           if ! semver -r ">=${REQUIRED_VERSION}" "${CURRENT_VERSION}"; then
@@ -227,7 +231,7 @@ runs:
         fi
 
         # Check if the Astro CLI version is less than 1.38.0 for wait-time option
-        if [[ "${{ inputs.wait-time }}" != "" && $CLI_VERSION != "" ]]; then
+        if [[ "$WAIT_TIME" != "" && $CLI_VERSION != "" ]]; then
           REQUIRED_VERSION="1.38.0"
           if ! semver -r ">=${REQUIRED_VERSION}" "${CLI_VERSION}"; then
             echo "Wait time option requires Astro CLI version $REQUIRED_VERSION or higher"
@@ -236,7 +240,7 @@ runs:
         fi
 
         # Check if the Astro CLI version is less than 1.44.0 for non-DAG bundle deploys
-        if [[ "${{ inputs.deploy-type }}" == "non-dags" && $CLI_VERSION != "" ]]; then
+        if [[ "$DEPLOY_TYPE" == "non-dags" && $CLI_VERSION != "" ]]; then
           REQUIRED_VERSION="1.44.0"
           if ! semver -r ">=${REQUIRED_VERSION}" "${CLI_VERSION}"; then
             echo "Non-DAG bundle deploys require Astro CLI version $REQUIRED_VERSION or higher"
@@ -280,24 +284,43 @@ runs:
         fi
         echo ::endgroup::
       shell: bash
-      env:
-        DAG_BUNDLE_NAME: ${{ inputs.dag-bundle-name }}
     - name: Determine Deploy Deployment
+      env:
+        ACTION: ${{ inputs.action }}
+        DEPLOY_TYPE: ${{ inputs.deploy-type }}
+        IMAGE_NAME: ${{ inputs.image-name }}
+        PARSE: ${{ inputs.parse }}
+        PYTEST: ${{ inputs.pytest }}
+        IMAGE_TRIGGER_PATHS: ${{ inputs.image-trigger-paths }}
+        WORKSPACE: ${{ inputs.workspace }}
+        DEPLOYMENT_NAME: ${{ inputs.deployment-name }}
+        DEPLOYMENT_ID: ${{ inputs.deployment-id }}
+        PREVIEW_NAME: ${{ inputs.preview-name }}
+        WAIT_TIME: ${{ inputs.wait-time }}
+        EVENT_REF: ${{ github.event.ref }}
+        BUILD_SECRETS: ${{ inputs.build-secrets }}
+        ROOT_FOLDER: ${{ inputs.root-folder }}
+        BUNDLE_TRIGGER_PATHS: ${{ inputs.bundle-trigger-paths }}
+        MOUNT_PATH: ${{ inputs.mount-path }}
+        NON_DAGS_BUNDLE_TYPE: ${{ inputs.non-dags-bundle-type }}
+        DAG_BUNDLE_NAME: ${{ inputs.dag-bundle-name }}
+        DAGS_PATH: ${{ inputs.dags-path }}
+        NO_DAGS_BASE_DIR: ${{ inputs.no-dags-base-dir }}
       run: |
 
         echo ::group::Determine Deploy Deployment
 
         # validate action input
-        if [[ ${{ inputs.action }} != create-deployment-preview && ${{ inputs.action }} != delete-deployment-preview && ${{ inputs.action }} != deploy-deployment-preview && ${{ inputs.action }} != deploy ]]; then
+        if [[ "$ACTION" != create-deployment-preview && "$ACTION" != delete-deployment-preview && "$ACTION" != deploy-deployment-preview && "$ACTION" != deploy ]]; then
           echo ERROR: you specified an improper action input. Action must be deploy, deploy-deployment-preview, create-deployment-preview, or delete-deployment-preview.
           exit 1 # terminate and indicate error
         fi
 
         # inputs that only shape a deploy aren't validated for a delete, which deploys nothing, so a delete
         # step that shares a deploy step's inputs still removes the preview
-        if [[ ${{ inputs.action }} != delete-deployment-preview ]]; then
+        if [[ "$ACTION" != delete-deployment-preview ]]; then
           # validate deploy-type input
-          case "${{ inputs.deploy-type }}" in
+          case "$DEPLOY_TYPE" in
             infer|dags-only|image-and-dags|image-only|dbt|non-dags) ;;
             *)
               echo "ERROR: you specified an improper deploy-type input. Deploy type must be infer, dags-only, image-and-dags, image-only, dbt, or non-dags."
@@ -308,54 +331,54 @@ runs:
           # validate deploy-type-specific inputs
           # a custom image is deployed as it was built, so there is nothing to test or build, and dags-only never
           # deploys an image; the CLI rejects the equivalent flags alongside --image-name
-          if [[ "${{ inputs.image-name }}" != "no-custom-image" ]]; then
-            if [[ "${{ inputs.deploy-type }}" == "dags-only" ]]; then
+          if [[ "$IMAGE_NAME" != "no-custom-image" ]]; then
+            if [[ "$DEPLOY_TYPE" == "dags-only" ]]; then
               echo "ERROR: image-name is only supported with deploy-type infer, image-and-dags, or image-only"
               exit 1 # terminate and indicate error
             fi
             # image-only deploys don't pass parse or pytest on
-            if [[ ( "${{ inputs.deploy-type }}" == "infer" || "${{ inputs.deploy-type }}" == "image-and-dags" ) && ( "${{ inputs.parse }}" == "true" || "${{ inputs.pytest }}" == "true" ) ]]; then
+            if [[ ( "$DEPLOY_TYPE" == "infer" || "$DEPLOY_TYPE" == "image-and-dags" ) && ( "$PARSE" == "true" || "$PYTEST" == "true" ) ]]; then
               echo "ERROR: parse and pytest cannot be used with image-name"
               exit 1 # terminate and indicate error
             fi
-            if [[ -n "$BUILD_SECRETS" && "${{ inputs.deploy-type }}" != "dbt" && "${{ inputs.deploy-type }}" != "non-dags" ]]; then
+            if [[ -n "$BUILD_SECRETS" && "$DEPLOY_TYPE" != "dbt" && "$DEPLOY_TYPE" != "non-dags" ]]; then
               echo "ERROR: build-secrets cannot be used with image-name"
               exit 1 # terminate and indicate error
             fi
           fi
           # image-trigger-paths only affects image deploys, so it's a no-op for the DAG and bundle deploy types
-          if [[ -n "${{ inputs.image-trigger-paths }}" && ( "${{ inputs.deploy-type }}" == "dags-only" || "${{ inputs.deploy-type }}" == "dbt" || "${{ inputs.deploy-type }}" == "non-dags" ) ]]; then
+          if [[ -n "$IMAGE_TRIGGER_PATHS" && ( "$DEPLOY_TYPE" == "dags-only" || "$DEPLOY_TYPE" == "dbt" || "$DEPLOY_TYPE" == "non-dags" ) ]]; then
             echo "ERROR: image-trigger-paths is only supported with deploy-type infer, image-and-dags, or image-only"
             exit 1 # terminate and indicate error
           fi
           # bundle-trigger-paths is the bundle-deploy equivalent of image-trigger-paths
-          if [[ -n "$BUNDLE_TRIGGER_PATHS" && "${{ inputs.deploy-type }}" != "dbt" && "${{ inputs.deploy-type }}" != "non-dags" ]]; then
+          if [[ -n "$BUNDLE_TRIGGER_PATHS" && "$DEPLOY_TYPE" != "dbt" && "$DEPLOY_TYPE" != "non-dags" ]]; then
             echo "ERROR: bundle-trigger-paths is only supported with deploy-type dbt or non-dags"
             exit 1 # terminate and indicate error
           fi
 
           # non-DAG bundles are mounted at a path, which the CLI cannot infer
-          if [[ "${{ inputs.deploy-type }}" == "non-dags" && -z "$MOUNT_PATH" ]]; then
+          if [[ "$DEPLOY_TYPE" == "non-dags" && -z "$MOUNT_PATH" ]]; then
             echo "ERROR: mount-path is required with deploy-type non-dags"
             exit 1 # terminate and indicate error
           fi
           # mount-path and non-dags-bundle-type only mean anything for a bundle deploy; a stray mount-path is
           # tolerated so workflows passing it to every invocation keep working
-          if [[ -n "$MOUNT_PATH" && "${{ inputs.deploy-type }}" != "dbt" && "${{ inputs.deploy-type }}" != "non-dags" ]]; then
+          if [[ -n "$MOUNT_PATH" && "$DEPLOY_TYPE" != "dbt" && "$DEPLOY_TYPE" != "non-dags" ]]; then
             echo "::warning::mount-path is ignored unless deploy-type is dbt or non-dags"
           fi
-          if [[ -n "$NON_DAGS_BUNDLE_TYPE" && "${{ inputs.deploy-type }}" != "non-dags" ]]; then
+          if [[ -n "$NON_DAGS_BUNDLE_TYPE" && "$DEPLOY_TYPE" != "non-dags" ]]; then
             echo "ERROR: non-dags-bundle-type is only supported with deploy-type non-dags"
             exit 1 # terminate and indicate error
           fi
           # a non-DAG bundle deploy builds and tests nothing; the CLI rejects the equivalent flags alongside --non-dags
-          if [[ "${{ inputs.deploy-type }}" == "non-dags" && ( "${{ inputs.image-name }}" != "no-custom-image" || "${{ inputs.parse }}" == "true" || "${{ inputs.pytest }}" == "true" || -n "$BUILD_SECRETS" ) ]]; then
+          if [[ "$DEPLOY_TYPE" == "non-dags" && ( "$IMAGE_NAME" != "no-custom-image" || "$PARSE" == "true" || "$PYTEST" == "true" || -n "$BUILD_SECRETS" ) ]]; then
             echo "ERROR: image-name, parse, pytest, and build-secrets are not supported with deploy-type non-dags"
             exit 1 # terminate and indicate error
           fi
 
           # a non-DAG bundle is deployed from root-folder; left empty, the whole repository would be deployed as the bundle
-          if [[ "${{ inputs.deploy-type }}" == "non-dags" && -z "$ROOT_FOLDER" ]]; then
+          if [[ "$DEPLOY_TYPE" == "non-dags" && -z "$ROOT_FOLDER" ]]; then
             echo "ERROR: root-folder is required with deploy-type non-dags"
             exit 1 # terminate and indicate error
           fi
@@ -367,19 +390,19 @@ runs:
             if [[ -z "$option_value" || "$option_value" == "false" ]]; then
               continue
             fi
-            if [[ "${{ inputs.deploy-type }}" == "image-only" || "${{ inputs.deploy-type }}" == "dbt" || "${{ inputs.deploy-type }}" == "non-dags" ]]; then
+            if [[ "$DEPLOY_TYPE" == "image-only" || "$DEPLOY_TYPE" == "dbt" || "$DEPLOY_TYPE" == "non-dags" ]]; then
               echo "ERROR: $option_name is only supported with deploy-type infer, dags-only, or image-and-dags"
               exit 1 # terminate and indicate error
             fi
             # the CLI rejects these options alongside a pre-built image, which carries its own DAGs
-            if [[ "${{ inputs.image-name }}" != "no-custom-image" ]]; then
+            if [[ "$IMAGE_NAME" != "no-custom-image" ]]; then
               echo "ERROR: $option_name cannot be used with image-name"
               exit 1 # terminate and indicate error
             fi
           done
           # a step deploying one bundle must never fall back to building the project's image, which infer
           # does for any change it doesn't classify as a DAG
-          if [[ ( -n "$DAG_BUNDLE_NAME" || -n "$DAGS_PATH" ) && "${{ inputs.deploy-type }}" == "infer" ]]; then
+          if [[ ( -n "$DAG_BUNDLE_NAME" || -n "$DAGS_PATH" ) && "$DEPLOY_TYPE" == "infer" ]]; then
             echo "ERROR: dag-bundle-name and dags-path cannot be used with deploy-type infer (the default); set deploy-type to dags-only, or image-and-dags to also deploy the image"
             exit 1 # terminate and indicate error
           fi
@@ -403,60 +426,57 @@ runs:
         fi
 
         # Select workspace if specified
-        if [[ "${{ inputs.workspace }}" != "" ]]; then
-          astro workspace switch ${{ inputs.workspace }}
+        if [[ "$WORKSPACE" != "" ]]; then
+          astro workspace switch "$WORKSPACE"
         fi
         # error if both deployment name and id are used
-        if [[ "${{ inputs.deployment-name }}" != "" && "${{ inputs.deployment-id }}" != "" ]]; then
+        if [[ "$DEPLOYMENT_NAME" != "" && "$DEPLOYMENT_ID" != "" ]]; then
           echo ERROR: cannot specify both a Deployment ID and Name
           exit 1 # terminate and indicate error
         fi
-        # figure out deployment id
-        if [[ "${{ inputs.deployment-name }}" != "" ]]; then
-          # get deployment-id
-          DEPLOYMENT_ID="$(astro deployment inspect --clean-output -n "${{ inputs.deployment-name }}" --key metadata.deployment_id)"
-        fi
-
-        if [[ "${{ inputs.deployment-id }}" != "" ]]; then
-          DEPLOYMENT_ID="${{ inputs.deployment-id }}"
+        # figure out deployment id; DEPLOYMENT_ID already holds the deployment-id input
+        if [[ "$DEPLOYMENT_NAME" != "" ]]; then
+          DEPLOYMENT_ID="$(astro deployment inspect --clean-output -n "$DEPLOYMENT_NAME" --key metadata.deployment_id)"
         fi
         # create deployment preview if action is create-deployment-preview
-        if [[ ${{ inputs.action }} == create-deployment-preview ]]; then
+        if [[ "$ACTION" == create-deployment-preview ]]; then
 
-          if [[ "${{ inputs.deployment-name }}" == "" && "${{ inputs.deployment-id }}" == "" ]]; then
+          if [[ "$DEPLOYMENT_NAME" == "" && "$DEPLOYMENT_ID" == "" ]]; then
             echo ERROR: cannot create a deployment preview without specifying a deployment name or id
             exit 1 # terminate and indicate error
           fi
 
-          if [[ "${{ inputs.preview-name }}" != "" ]]; then
-            BRANCH_DEPLOYMENT_NAME="${{ inputs.preview-name }}"
+          if [[ "$PREVIEW_NAME" != "" ]]; then
+            BRANCH_DEPLOYMENT_NAME="$PREVIEW_NAME"
           else
             # get branch name
-            DEPLOYMENT_NAME="$(astro deployment inspect $DEPLOYMENT_ID --clean-output --key configuration.name)"
+            SOURCE_DEPLOYMENT_NAME="$(astro deployment inspect "$DEPLOYMENT_ID" --clean-output --key configuration.name)"
             if [[ ${GITHUB_HEAD_REF##*/} != "" ]]; then
-              BRANCH_DEPLOYMENT_NAME=${GITHUB_HEAD_REF##*/}_$DEPLOYMENT_NAME
+              BRANCH_DEPLOYMENT_NAME=${GITHUB_HEAD_REF##*/}_$SOURCE_DEPLOYMENT_NAME
             else
-              branch_ref="${{ github.ref }}"
+              branch_ref="$GITHUB_REF"
               branch_name="${branch_ref##*/}"
-              BRANCH_DEPLOYMENT_NAME=${branch_name}_$DEPLOYMENT_NAME
+              BRANCH_DEPLOYMENT_NAME=${branch_name}_$SOURCE_DEPLOYMENT_NAME
             fi
             BRANCH_DEPLOYMENT_NAME="${BRANCH_DEPLOYMENT_NAME// /_}"
-            echo $BRANCH_DEPLOYMENT_NAME
+            echo "$BRANCH_DEPLOYMENT_NAME"
           fi
 
           # Create template of deployment to be copied with
-          astro deployment inspect $DEPLOYMENT_ID --clean-output --template > deployment-preview-template.yaml # automatically creates deployment-preview-template.yaml file
+          astro deployment inspect "$DEPLOYMENT_ID" --clean-output --template > deployment-preview-template.yaml # automatically creates deployment-preview-template.yaml file
 
-          # Add name to deployment template file
-          sed -i "s|  name:.*|  name: ${BRANCH_DEPLOYMENT_NAME}|g"  deployment-preview-template.yaml
+          # Add name to deployment template file. The name can come from a branch name, so escape the characters
+          # sed treats as syntax in a replacement; an unescaped | would end the s command and let the rest run as sed
+          escaped_name=$(printf '%s' "$BRANCH_DEPLOYMENT_NAME" | sed -e 's/[\\|&]/\\&/g')
+          sed -i "s|  name:.*|  name: ${escaped_name}|g"  deployment-preview-template.yaml
 
           # Decide whether deployment create can run with --wait based on CLI version
           CLI_VERSION=$(astro version | awk '{print $4}')
           REQUIRED_WAIT_VERSION="1.37.0"
 
           if command -v semver >/dev/null 2>&1 && [[ -n "$CLI_VERSION" ]] && semver -r ">=${REQUIRED_WAIT_VERSION}" "$CLI_VERSION" >/dev/null 2>&1; then
-            if [[ "${{ inputs.wait-time }}" != "" ]]; then
-              astro deployment create --wait --deployment-file deployment-preview-template.yaml --wait-time "${{ inputs.wait-time }}"
+            if [[ "$WAIT_TIME" != "" ]]; then
+              astro deployment create --wait --deployment-file deployment-preview-template.yaml --wait-time "$WAIT_TIME"
             else
               astro deployment create --wait --deployment-file deployment-preview-template.yaml
             fi
@@ -471,7 +491,7 @@ runs:
             astro deployment create --deployment-file deployment-preview-template.yaml
           fi
 
-          PREVIEW_ID=$(astro deployment inspect --clean-output -n $BRANCH_DEPLOYMENT_NAME --key metadata.deployment_id)
+          PREVIEW_ID=$(astro deployment inspect --clean-output -n "$BRANCH_DEPLOYMENT_NAME" --key metadata.deployment_id)
 
           # The template carries no bundles, so recreate the original Deployment's on the preview: DAG bundles
           # by name, since a deploy into a named bundle needs it to exist, then non-DAG bundles, linked to the
@@ -544,78 +564,71 @@ runs:
         fi
 
         # delete deployment preview and skip deploy if action is delete-deployment-preview
-        if [[ ${{ inputs.action }} == delete-deployment-preview ]]; then
+        if [[ "$ACTION" == delete-deployment-preview ]]; then
 
-          if [[ "${{ inputs.deployment-name }}" == "" && "${{ inputs.deployment-id }}" == "" ]]; then
+          if [[ "$DEPLOYMENT_NAME" == "" && "$DEPLOYMENT_ID" == "" ]]; then
             echo ERROR: cannot delete a deployment preview without specifying a deployment name or id
             exit 1 # terminate and indicate error
           fi
 
-          if [[ "${{ inputs.preview-name }}" != "" ]]; then
-            BRANCH_DEPLOYMENT_NAME="${{ inputs.preview-name }}"
+          if [[ "$PREVIEW_NAME" != "" ]]; then
+            BRANCH_DEPLOYMENT_NAME="$PREVIEW_NAME"
           else
             # Get deployment name from Astro if preview-name is not provided
-            DEPLOYMENT_NAME="$(astro deployment inspect $DEPLOYMENT_ID --clean-output --key configuration.name)"
+            SOURCE_DEPLOYMENT_NAME="$(astro deployment inspect "$DEPLOYMENT_ID" --clean-output --key configuration.name)"
             # using github.event.ref to refer the actual branch getting deleted
-            branch_ref="${{ github.event.ref }}"
+            branch_ref="$EVENT_REF"
             branch_name="${branch_ref##*/}"
-            BRANCH_DEPLOYMENT_NAME=${branch_name}_$DEPLOYMENT_NAME
+            BRANCH_DEPLOYMENT_NAME=${branch_name}_$SOURCE_DEPLOYMENT_NAME
             BRANCH_DEPLOYMENT_NAME="${BRANCH_DEPLOYMENT_NAME// /_}"
           fi
           # delete branch deployment
-          astro deployment delete -n $BRANCH_DEPLOYMENT_NAME -f
+          astro deployment delete -n "$BRANCH_DEPLOYMENT_NAME" -f
         fi
 
         # # deploy to deployment preview if action is deploy-deployment-preview
-        if [[ ${{ inputs.action }} == deploy-deployment-preview ]]; then
+        if [[ "$ACTION" == deploy-deployment-preview ]]; then
 
-          if [[ "${{ inputs.deployment-name }}" == "" && "${{ inputs.deployment-id }}" == "" ]]; then
+          if [[ "$DEPLOYMENT_NAME" == "" && "$DEPLOYMENT_ID" == "" ]]; then
             echo ERROR: cannot deploy to a deployment preview without specifying a deployment name or id
             exit 1 # terminate and indicate error
           fi
 
-          if [[ "${{ inputs.preview-name }}" != "" ]]; then
-            BRANCH_DEPLOYMENT_NAME="${{ inputs.preview-name }}"
+          if [[ "$PREVIEW_NAME" != "" ]]; then
+            BRANCH_DEPLOYMENT_NAME="$PREVIEW_NAME"
           else
-            DEPLOYMENT_NAME="$(astro deployment inspect $DEPLOYMENT_ID --clean-output --key configuration.name)"
+            SOURCE_DEPLOYMENT_NAME="$(astro deployment inspect "$DEPLOYMENT_ID" --clean-output --key configuration.name)"
             if [[ ${GITHUB_HEAD_REF##*/} != "" ]]; then
-              BRANCH_DEPLOYMENT_NAME=${GITHUB_HEAD_REF##*/}_$DEPLOYMENT_NAME
+              BRANCH_DEPLOYMENT_NAME=${GITHUB_HEAD_REF##*/}_$SOURCE_DEPLOYMENT_NAME
             else
-              # BRANCH_DEPLOYMENT_NAME=${{ github.event.ref }}_$DEPLOYMENT_NAME
-              branch_ref="${{ github.ref }}"
+              branch_ref="$GITHUB_REF"
               branch_name="${branch_ref##*/}"
-              BRANCH_DEPLOYMENT_NAME=${branch_name}_$DEPLOYMENT_NAME
+              BRANCH_DEPLOYMENT_NAME=${branch_name}_$SOURCE_DEPLOYMENT_NAME
             fi
             BRANCH_DEPLOYMENT_NAME="${BRANCH_DEPLOYMENT_NAME// /_}"
           fi
 
           # Get Deployment ID
-          echo "FINAL_DEPLOYMENT_ID=$(astro deployment inspect --clean-output -n $BRANCH_DEPLOYMENT_NAME --key metadata.deployment_id)" >> $GITHUB_OUTPUT
+          echo "FINAL_DEPLOYMENT_ID=$(astro deployment inspect --clean-output -n "$BRANCH_DEPLOYMENT_NAME" --key metadata.deployment_id)" >> $GITHUB_OUTPUT
         fi
 
         # if action is deploy or dbt deploy simply set final Deployment id to Deployment id to streamline the deployment id reference in rest of the workflow
-        if [[ ${{ inputs.action }} == deploy ]]; then
+        if [[ "$ACTION" == deploy ]]; then
           echo "FINAL_DEPLOYMENT_ID=$DEPLOYMENT_ID" >> $GITHUB_OUTPUT
         fi
 
         echo ::endgroup::
       shell: bash
       id: deployment-preview
-      env:
-        BUILD_SECRETS: ${{ inputs.build-secrets }}
-        ROOT_FOLDER: ${{ inputs.root-folder }}
-        BUNDLE_TRIGGER_PATHS: ${{ inputs.bundle-trigger-paths }}
-        MOUNT_PATH: ${{ inputs.mount-path }}
-        NON_DAGS_BUNDLE_TYPE: ${{ inputs.non-dags-bundle-type }}
-        DAG_BUNDLE_NAME: ${{ inputs.dag-bundle-name }}
-        DAGS_PATH: ${{ inputs.dags-path }}
-        NO_DAGS_BASE_DIR: ${{ inputs.no-dags-base-dir }}
     - name: Determine if DAG Deploy is enabled
+      env:
+        ACTION: ${{ inputs.action }}
+        FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
       run: |
 
         echo ::group::Determine if DAG Deploy is enabled
-        if [[ ${{ inputs.action }} != create-deployment-preview && ${{ inputs.action }} != delete-deployment-preview ]]; then
-          DAG_DEPLOY_ENABLED=$(astro deployment inspect ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --clean-output --key configuration.dag_deploy_enabled)
+        if [[ "$ACTION" != create-deployment-preview && "$ACTION" != delete-deployment-preview ]]; then
+          DAG_DEPLOY_ENABLED=$(astro deployment inspect $FINAL_DEPLOYMENT_ID --clean-output --key configuration.dag_deploy_enabled)
           echo "DAG_DEPLOY_ENABLED=${DAG_DEPLOY_ENABLED:-false}" >> $GITHUB_OUTPUT
         else
           echo "DAG_DEPLOY_ENABLED=false" >> $GITHUB_OUTPUT
@@ -625,6 +638,17 @@ runs:
       id: dag-deploy-enabled
     - name: Get Bundle Deploy Options
       if: ${{ inputs.deploy-type == 'dbt' || inputs.deploy-type == 'non-dags' }}
+      env:
+        ACTION: ${{ inputs.action }}
+        DEPLOY_TYPE: ${{ inputs.deploy-type }}
+        DESCRIPTION: ${{ inputs.description }}
+        SKIP_UNCHANGED: ${{ inputs.skip-unchanged }}
+        EVENT_BEFORE: ${{ github.event.before }}
+        EVENT_AFTER: ${{ github.event.after }}
+        ROOT_FOLDER: ${{ inputs.root-folder }}
+        BUNDLE_TRIGGER_PATHS: ${{ inputs.bundle-trigger-paths }}
+        MOUNT_PATH: ${{ inputs.mount-path }}
+        NON_DAGS_BUNDLE_TYPE: ${{ inputs.non-dags-bundle-type }}
       run: |
 
         echo ::group::Get Bundle Deploy Options
@@ -643,8 +667,8 @@ runs:
         done <<< "${BUNDLE_TRIGGER_PATHS//,/$'\n'}"
 
         # case when the triggered event is a manual workflow dispatch or a new branch or tag creation, we would need to deploy the bundle because we cannot determine that it does not need to be deployed
-        GITHUB_EVENT_BEFORE=${{ github.event.before }}
-        GITHUB_EVENT_AFTER=${{ github.event.after }}
+        GITHUB_EVENT_BEFORE=$EVENT_BEFORE
+        GITHUB_EVENT_AFTER=$EVENT_AFTER
         if [[ "$GITHUB_EVENT_BEFORE" == "0000000000000000000000000000000000000000" || -z $GITHUB_EVENT_BEFORE && -z $GITHUB_EVENT_AFTER ]]; then
           echo "Manual workflow dispatch or a new branch or tag creation, hence missing github event before and/or after commit hash"
           BUNDLE_DEPLOY=true
@@ -673,57 +697,72 @@ runs:
         done
 
         # skip-unchanged=false disables the diff-based skip entirely and always deploys the bundle
-        if [[ "${{ inputs.skip-unchanged }}" == "false" ]]; then
+        if [[ "$SKIP_UNCHANGED" == "false" ]]; then
           BUNDLE_DEPLOY=true
         fi
 
         # a freshly created deployment preview carries no bundle yet, so it always needs one deployed
-        if [[ ${{ inputs.action }} == create-deployment-preview ]]; then
+        if [[ "$ACTION" == create-deployment-preview ]]; then
           BUNDLE_DEPLOY=true
         fi
 
         # there is nothing left to deploy to once the preview has been deleted
-        if [[ ${{ inputs.action }} == delete-deployment-preview ]]; then
+        if [[ "$ACTION" == delete-deployment-preview ]]; then
           BUNDLE_DEPLOY=false
         fi
 
-        options=""
+        options=()
         if [[ $BUNDLE_DEPLOY == true ]]; then
-          if [[ "${{ inputs.deploy-type }}" == "non-dags" ]]; then
-            options="$options --non-dags-mount-path $(printf '%q' "$MOUNT_PATH")"
+          if [[ "$DEPLOY_TYPE" == "non-dags" ]]; then
+            options+=(--non-dags-mount-path "$MOUNT_PATH")
             if [[ -n "$NON_DAGS_BUNDLE_TYPE" ]]; then
-              options="$options --non-dags-bundle-type $(printf '%q' "$NON_DAGS_BUNDLE_TYPE")"
+              options+=(--non-dags-bundle-type "$NON_DAGS_BUNDLE_TYPE")
             fi
           elif [[ -n "$MOUNT_PATH" ]]; then
             # Add mount path option
-            options="$options --mount-path=$(printf '%q' "$MOUNT_PATH")"
+            options+=("--mount-path=$MOUNT_PATH")
           fi
 
           # Add description option
-          if [[ "${{ inputs.description }}" != "" ]]; then
-            options="$options --description '${{ inputs.description }}'"
+          if [[ -n "$DESCRIPTION" ]]; then
+            options+=(--description "$DESCRIPTION")
           fi
         fi
 
+        # printf %q quotes each option so the deploy step's eval reads it back as one word and never runs it.
+        # It also escapes newlines, so the output stays on one line.
+        BUNDLE_OPTIONS=""
+        if [[ ${#options[@]} -gt 0 ]]; then
+          BUNDLE_OPTIONS=$(printf '%q ' "${options[@]}")
+        fi
+
         echo "BUNDLE_DEPLOY=$BUNDLE_DEPLOY" >> $GITHUB_OUTPUT
-        echo "BUNDLE_OPTIONS=$options" >> $GITHUB_OUTPUT
+        echo "BUNDLE_OPTIONS=$BUNDLE_OPTIONS" >> $GITHUB_OUTPUT
         echo ::endgroup::
       shell: bash
       id: bundle-deploy-options
-      env:
-        ROOT_FOLDER: ${{ inputs.root-folder }}
-        BUNDLE_TRIGGER_PATHS: ${{ inputs.bundle-trigger-paths }}
-        MOUNT_PATH: ${{ inputs.mount-path }}
-        NON_DAGS_BUNDLE_TYPE: ${{ inputs.non-dags-bundle-type }}
     - name: Get Deploy Type
       if: ${{ inputs.deploy-type == 'infer' || inputs.deploy-type == 'dags-only' || inputs.deploy-type == 'image-and-dags' || inputs.deploy-type == 'image-only' }}
+      env:
+        ACTION: ${{ inputs.action }}
+        DEPLOY_TYPE: ${{ inputs.deploy-type }}
+        IMAGE_NAME: ${{ inputs.image-name }}
+        IMAGE_TRIGGER_PATHS: ${{ inputs.image-trigger-paths }}
+        SKIP_UNCHANGED: ${{ inputs.skip-unchanged }}
+        EVENT_BEFORE: ${{ github.event.before }}
+        EVENT_AFTER: ${{ github.event.after }}
+        DAG_DEPLOY_ENABLED: ${{ steps.dag-deploy-enabled.outputs.DAG_DEPLOY_ENABLED }}
+        FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
+        ROOT_FOLDER: ${{ inputs.root-folder }}
+        DAGS_PATH: ${{ inputs.dags-path }}
+        DAGS_DIR: ${{ steps.deployment-preview.outputs.DAGS_DIR }}
       run: |
 
         # infer based on files changed to deploy only dags or image and dags
         echo ::group::Get Deploy Type
 
-        if [[ "${{ inputs.root-folder }}" != "" ]]; then
-          cd ${{ inputs.root-folder }}
+        if [[ "$ROOT_FOLDER" != "" ]]; then
+          cd "$ROOT_FOLDER"
         fi
 
         DAGS_ONLY_DEPLOY=false
@@ -744,7 +783,6 @@ runs:
         }
 
         # collect image-trigger-paths (comma- or newline-separated), trimmed and non-empty
-        IMAGE_TRIGGER_PATHS="${{ inputs.image-trigger-paths }}"
         IMAGE_TRIGGERS=()
         while IFS= read -r trigger; do
           trigger="${trigger#"${trigger%%[![:space:]]*}"}"
@@ -752,8 +790,8 @@ runs:
           [[ -n "$trigger" ]] && IMAGE_TRIGGERS+=("$trigger")
         done <<< "${IMAGE_TRIGGER_PATHS//,/$'\n'}"
 
-        GITHUB_EVENT_BEFORE=${{ github.event.before }}
-        GITHUB_EVENT_AFTER=${{ github.event.after }}
+        GITHUB_EVENT_BEFORE=$EVENT_BEFORE
+        GITHUB_EVENT_AFTER=$EVENT_AFTER
         # case when the triggered event is a manual workflow dispatch or a new branch or tag creation, we cannot tell what changed, so we deploy everything deploy-type covers
         if [[ "$GITHUB_EVENT_BEFORE" == "0000000000000000000000000000000000000000" ||  -z $GITHUB_EVENT_BEFORE && -z $GITHUB_EVENT_AFTER ]]; then
           echo "Manual workflow dispatch or a new branch or tag creation, hence missing github event before and/or after commit hash"
@@ -783,10 +821,10 @@ runs:
           done
 
           # dags-path may sit outside root-folder (DAGs deployed independently of the Astro project)
-          if [[ $file =~ ^"${{ inputs.root-folder }}".* ]] || { [[ -n "$DAGS_PATH" ]] && is_dag_file "$file"; }; then
+          if [[ $file =~ ^"$ROOT_FOLDER".* ]] || { [[ -n "$DAGS_PATH" ]] && is_dag_file "$file"; }; then
             echo $file is part of the input root folder or dags-path
             SKIP_IMAGE_OR_DAGS_DEPLOY=false
-            if [[ ${{ inputs.deploy-type }} == 'infer' ]]; then
+            if [[ "$DEPLOY_TYPE" == 'infer' ]]; then
               if is_dag_file "$file"; then
                 echo $file is part of dags folder
                 DAGS_ONLY_DEPLOY=true
@@ -794,15 +832,15 @@ runs:
                 DAGS_ONLY_DEPLOY=false
                 break
               fi
-            elif [[ ${{ inputs.deploy-type }} == 'dags-only' ]]; then
+            elif [[ "$DEPLOY_TYPE" == 'dags-only' ]]; then
               if is_dag_file "$file"; then
                 echo $file is part of dags folder
                 DAGS_ONLY_DEPLOY=true
               fi
-            elif [[ ${{ inputs.deploy-type }} == 'image-and-dags' ]]; then
+            elif [[ "$DEPLOY_TYPE" == 'image-and-dags' ]]; then
               DAGS_ONLY_DEPLOY=false
               break
-            elif [[ ${{ inputs.deploy-type }} == 'image-only' ]]; then
+            elif [[ "$DEPLOY_TYPE" == 'image-only' ]]; then
               DAGS_ONLY_DEPLOY=false
               break
             fi
@@ -819,20 +857,20 @@ runs:
         fi
 
         # check if user has passed a custom image or the action has created a new deployment preview, then we would need to deploy the image
-        if [[ ${{ inputs.image-name }} != "no-custom-image" || "${{ steps.dag-deploy-enabled.outputs.DAG_DEPLOY_ENABLED }}" == "false" || ${{ inputs.action }} == create-deployment-preview ]]; then
+        if [[ "$IMAGE_NAME" != "no-custom-image" || "$DAG_DEPLOY_ENABLED" == "false" || "$ACTION" == create-deployment-preview ]]; then
           SKIP_IMAGE_OR_DAGS_DEPLOY=false
           DAGS_ONLY_DEPLOY=false
         fi
 
         # a new preview has no DAGs yet, so a dags-only step deploys its DAGs there, as bundle steps do
-        if [[ ${{ inputs.action }} == create-deployment-preview && ${{ inputs.deploy-type }} == 'dags-only' ]]; then
-          if [[ "$(astro deployment inspect ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }} --clean-output --key configuration.dag_deploy_enabled)" == "true" ]]; then
+        if [[ "$ACTION" == create-deployment-preview && "$DEPLOY_TYPE" == 'dags-only' ]]; then
+          if [[ "$(astro deployment inspect $FINAL_DEPLOYMENT_ID --clean-output --key configuration.dag_deploy_enabled)" == "true" ]]; then
             DAGS_ONLY_DEPLOY=true
           fi
         fi
 
         # with no diff to go on, a dags-only step deploys its DAGs, as the other deploy types deploy everything
-        if [[ $DIFF_UNAVAILABLE == true && ${{ inputs.deploy-type }} == 'dags-only' && "${{ steps.dag-deploy-enabled.outputs.DAG_DEPLOY_ENABLED }}" == "true" ]]; then
+        if [[ $DIFF_UNAVAILABLE == true && "$DEPLOY_TYPE" == 'dags-only' && "$DAG_DEPLOY_ENABLED" == "true" ]]; then
           DAGS_ONLY_DEPLOY=true
         fi
 
@@ -843,23 +881,23 @@ runs:
         fi
 
         # skip-unchanged=false disables the diff-based skip entirely and always honors deploy-type
-        if [[ "${{ inputs.skip-unchanged }}" == "false" ]]; then
+        if [[ "$SKIP_UNCHANGED" == "false" ]]; then
           SKIP_IMAGE_OR_DAGS_DEPLOY=false
           # for dags-only, ensure the dag deploy runs even when nothing under root-folder changed;
           # other deploy types keep their already-inferred image/dags decision
-          if [[ ${{ inputs.deploy-type }} == 'dags-only' ]]; then
+          if [[ "$DEPLOY_TYPE" == 'dags-only' ]]; then
             DAGS_ONLY_DEPLOY=true
           fi
         fi
 
-        if [[ ${{ inputs.action }} == delete-deployment-preview ]]; then
+        if [[ "$ACTION" == delete-deployment-preview ]]; then
           # skip all deploy steps
           SKIP_IMAGE_OR_DAGS_DEPLOY=true
           DAGS_ONLY_DEPLOY=false
         fi
 
         IMAGE_ONLY_DEPLOY=false
-        if [[ ${{ inputs.deploy-type }} == 'image-only' && $SKIP_IMAGE_OR_DAGS_DEPLOY == false ]]; then
+        if [[ "$DEPLOY_TYPE" == 'image-only' && $SKIP_IMAGE_OR_DAGS_DEPLOY == false ]]; then
           IMAGE_ONLY_DEPLOY=true
         fi
 
@@ -869,41 +907,49 @@ runs:
         echo ::endgroup::
       shell: bash
       id: deploy-type
-      env:
-        ROOT_FOLDER: ${{ inputs.root-folder }}
-        DAGS_PATH: ${{ inputs.dags-path }}
-        DAGS_DIR: ${{ steps.deployment-preview.outputs.DAGS_DIR }}
     # If only DAGs changed and dag deploys is enabled, do a DAG-only deploy
     - name: Setup image or dags deploy options
       if: ${{ inputs.deploy-type == 'infer' || inputs.deploy-type == 'dags-only' || inputs.deploy-type == 'image-and-dags' || inputs.deploy-type == 'image-only' }}
+      env:
+        DEPLOY_TYPE: ${{ inputs.deploy-type }}
+        PARSE: ${{ inputs.parse }}
+        PYTEST: ${{ inputs.pytest }}
+        PYTEST_FILE: ${{ inputs.pytest-file }}
+        IMAGE_NAME: ${{ inputs.image-name }}
+        FORCE: ${{ inputs.force }}
+        DESCRIPTION: ${{ inputs.description }}
+        BUILD_SECRETS: ${{ inputs.build-secrets }}
+        DAG_BUNDLE_NAME: ${{ inputs.dag-bundle-name }}
+        DAGS_PATH: ${{ inputs.dags-path }}
+        NO_DAGS_BASE_DIR: ${{ inputs.no-dags-base-dir }}
       run: |
 
         echo ::group::Setup image or dags deploy options
-        options=""
+        options=()
 
         # add parse option (not applicable for image-only deploys)
-        if [[ ${{ inputs.parse }} == true && ${{ inputs.deploy-type }} != "image-only" ]]; then
-          options="--parse"
+        if [[ "$PARSE" == true && "$DEPLOY_TYPE" != "image-only" ]]; then
+          options+=(--parse)
         fi
 
         # add pytest option (not applicable for image-only deploys)
-        if [[ ${{ inputs.pytest }} == true && ${{ inputs.deploy-type }} != "image-only" ]]; then
-          options="$options --pytest --test ${{ inputs.pytest-file }}"
+        if [[ "$PYTEST" == true && "$DEPLOY_TYPE" != "image-only" ]]; then
+          options+=(--pytest --test "$PYTEST_FILE")
         fi
 
         # add custom image option
-        if [[ ${{ inputs.image-name }} != no-custom-image && ${{ inputs.deploy-type }} != "dags-only" ]]; then
-          options="$options --image-name ${{ inputs.image-name }}"
+        if [[ "$IMAGE_NAME" != no-custom-image && "$DEPLOY_TYPE" != "dags-only" ]]; then
+          options+=(--image-name "$IMAGE_NAME")
         fi
 
         # add force option
-        if [[ ${{ inputs.force }} == true ]]; then
-          options="$options --force"
+        if [[ "$FORCE" == true ]]; then
+          options+=(--force)
         fi
 
         # Add description option
-        if [[ "${{ inputs.description }}" != '' ]]; then
-          options="$options --description '${{ inputs.description }}'"
+        if [[ -n "$DESCRIPTION" ]]; then
+          options+=(--description "$DESCRIPTION")
         fi
 
         # add build secret option(s)
@@ -933,49 +979,53 @@ runs:
             if [[ ${#secrets[@]} -gt 1 ]]; then
               echo "::warning::This version of the Astro CLI accepts only a single build secret: only the first line in 'build-secrets' will be used. Set cli-version to 1.44.0 or later to use multiple build secrets."
             fi
-            options="$options --build-secrets '${secrets[0]}'"
+            options+=(--build-secrets "${secrets[0]}")
           else
             for secret in "${secrets[@]}"; do
-              options="$options --build-secret '$secret'"
+              options+=(--build-secret "$secret")
             done
           fi
         fi
 
         # the DAG options below are meaningless for an image-only deploy, which leaves DAGs untouched
-        if [[ ${{ inputs.deploy-type }} != "image-only" ]]; then
+        if [[ "$DEPLOY_TYPE" != "image-only" ]]; then
           # add named DAG bundle option
           if [[ -n "$DAG_BUNDLE_NAME" ]]; then
-            options="$options --dag-bundle-name $(printf '%q' "$DAG_BUNDLE_NAME")"
+            options+=(--dag-bundle-name "$DAG_BUNDLE_NAME")
           fi
 
           # add custom dags path option
           if [[ -n "$DAGS_PATH" ]]; then
-            options="$options --dags-path $(printf '%q' "$DAGS_PATH")"
+            options+=(--dags-path "$DAGS_PATH")
           fi
 
           # add no dags base dir option
           if [[ "$NO_DAGS_BASE_DIR" == true ]]; then
-            options="$options --no-dags-base-dir"
+            options+=(--no-dags-base-dir)
           fi
         fi
 
-        echo "OPTIONS=$options" >> $GITHUB_OUTPUT
+        # printf %q quotes each option so the deploy step's eval reads it back as one word and never runs it.
+        # It also escapes newlines, so the output stays on one line.
+        OPTIONS=""
+        if [[ ${#options[@]} -gt 0 ]]; then
+          OPTIONS=$(printf '%q ' "${options[@]}")
+        fi
+
+        echo "OPTIONS=$OPTIONS" >> $GITHUB_OUTPUT
         echo ::endgroup::
       shell: bash
       id: deploy-options
-      env:
-        BUILD_SECRETS: ${{ inputs.build-secrets }}
-        DAG_BUNDLE_NAME: ${{ inputs.dag-bundle-name }}
-        DAGS_PATH: ${{ inputs.dags-path }}
-        NO_DAGS_BASE_DIR: ${{ inputs.no-dags-base-dir }}
     - name: Determine if Development Mode is enabled
       if: ${{ inputs.wake-on-deploy == 'true' && inputs.action != 'delete-deployment-preview' }}
+      env:
+        FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
       run: |
         echo ::group::Determine if Development Mode is enabled
-        DEPLOYMENT_TYPE=$(astro deployment inspect ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --clean-output --key configuration.deployment_type)
+        DEPLOYMENT_TYPE=$(astro deployment inspect $FINAL_DEPLOYMENT_ID --clean-output --key configuration.deployment_type)
         # only inspect development mode if deployment is not hybrid
         if [[ $DEPLOYMENT_TYPE != "HYBRID" ]]; then
-          DEV_MODE=$(astro deployment inspect ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --clean-output --key configuration.is_development_mode)
+          DEV_MODE=$(astro deployment inspect $FINAL_DEPLOYMENT_ID --clean-output --key configuration.is_development_mode)
           echo "Deployment development mode: $DEV_MODE"
           if [[ $DEV_MODE == "" ]]; then
             echo "DEVELOPMENT_MODE=false" >> $GITHUB_OUTPUT
@@ -990,11 +1040,13 @@ runs:
       id: development-mode
     - name: Override to wake up the Deployment
       if: ${{ inputs.wake-on-deploy == 'true' && inputs.action != 'delete-deployment-preview' && steps.development-mode.outputs.DEVELOPMENT_MODE == 'true' }}
+      env:
+        FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
       run: |
         echo ::group::Override to wake up the Deployment
-        astro deployment wake-up ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --force
+        astro deployment wake-up $FINAL_DEPLOYMENT_ID --force
         # Wait for the deployment to wake up
-        while [ "$(astro deployment inspect ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --clean-output --key metadata.status)" == "HIBERNATING" ]
+        while [ "$(astro deployment inspect $FINAL_DEPLOYMENT_ID --clean-output --key metadata.status)" == "HIBERNATING" ]
         do
           sleep 5
         done
@@ -1002,112 +1054,150 @@ runs:
       shell: bash
     - name: DAG Deploy to Astro
       if: ${{ (inputs.deploy-type == 'dags-only' || inputs.deploy-type == 'infer') && steps.deploy-type.outputs.DAGS_ONLY_DEPLOY == 'true' }}
+      env:
+        ROOT_FOLDER: ${{ inputs.root-folder }}
+        WAIT_TIME: ${{ inputs.wait-time }}
+        FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
+        OPTIONS: ${{ steps.deploy-options.outputs.OPTIONS }}
       run: |
 
         echo ::group::DAG Deploy to Astro
         # Deploy only dags
 
-        if [[ "${{ inputs.root-folder }}" != "" ]]; then
-          cd ${{ inputs.root-folder }}
+        if [[ "$ROOT_FOLDER" != "" ]]; then
+          cd "$ROOT_FOLDER"
         fi
 
-        if [[ "${{ inputs.wait-time }}" != "" ]]; then
-          astro deploy ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --wait --dags ${{steps.deploy-options.outputs.OPTIONS}} --wait-time "${{ inputs.wait-time }}"
-        else
-          astro deploy ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --wait --dags ${{steps.deploy-options.outputs.OPTIONS}}
+        # OPTIONS holds printf %q-quoted words, so eval only splits them back into an array
+        eval "options=($OPTIONS)"
+        if [[ "$WAIT_TIME" != "" ]]; then
+          options+=(--wait-time "$WAIT_TIME")
         fi
+        astro deploy $FINAL_DEPLOYMENT_ID --wait --dags "${options[@]}"
         echo ::endgroup::
       shell: bash
     # If any other files changed or dag deploys is disabled, deploy the entire Astro project
     - name: Image and DAG Deploy to Astro
       if: ${{ inputs.deploy-image == true || ( (inputs.deploy-type == 'image-and-dags' || inputs.deploy-type == 'infer') && steps.deploy-type.outputs.DAGS_ONLY_DEPLOY == 'false' && steps.deploy-type.outputs.SKIP_IMAGE_OR_DAGS_DEPLOY == 'false' ) }}
+      env:
+        ROOT_FOLDER: ${{ inputs.root-folder }}
+        WAIT_TIME: ${{ inputs.wait-time }}
+        FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
+        OPTIONS: ${{ steps.deploy-options.outputs.OPTIONS }}
       run: |
         echo ::group::Image and DAG Deploy to Astro
         # Deploy image and DAGs
 
-        if [[ "${{ inputs.root-folder }}" != "" ]]; then
-          cd ${{ inputs.root-folder }}
+        if [[ "$ROOT_FOLDER" != "" ]]; then
+          cd "$ROOT_FOLDER"
         fi
 
-        if [[ "${{ inputs.wait-time }}" != "" ]]; then
-          astro deploy ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --wait ${{steps.deploy-options.outputs.OPTIONS}} --wait-time "${{ inputs.wait-time }}"
-        else
-          astro deploy ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --wait ${{steps.deploy-options.outputs.OPTIONS}}
+        # OPTIONS holds printf %q-quoted words, so eval only splits them back into an array
+        eval "options=($OPTIONS)"
+        if [[ "$WAIT_TIME" != "" ]]; then
+          options+=(--wait-time "$WAIT_TIME")
         fi
+        astro deploy $FINAL_DEPLOYMENT_ID --wait "${options[@]}"
         echo ::endgroup::
       shell: bash
     - name: Image Only Deploy to Astro
       if: ${{ inputs.deploy-type == 'image-only' && steps.deploy-type.outputs.IMAGE_ONLY_DEPLOY == 'true' }}
+      env:
+        ROOT_FOLDER: ${{ inputs.root-folder }}
+        WAIT_TIME: ${{ inputs.wait-time }}
+        FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
+        OPTIONS: ${{ steps.deploy-options.outputs.OPTIONS }}
       run: |
         echo ::group::Image Only Deploy to Astro
         # Deploy image only, leaving existing DAGs untouched
 
-        if [[ "${{ inputs.root-folder }}" != "" ]]; then
-          cd ${{ inputs.root-folder }}
+        if [[ "$ROOT_FOLDER" != "" ]]; then
+          cd "$ROOT_FOLDER"
         fi
 
-        if [[ "${{ inputs.wait-time }}" != "" ]]; then
-          astro deploy ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --wait --image ${{steps.deploy-options.outputs.OPTIONS}} --wait-time "${{ inputs.wait-time }}"
-        else
-          astro deploy ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --wait --image ${{steps.deploy-options.outputs.OPTIONS}}
+        # OPTIONS holds printf %q-quoted words, so eval only splits them back into an array
+        eval "options=($OPTIONS)"
+        if [[ "$WAIT_TIME" != "" ]]; then
+          options+=(--wait-time "$WAIT_TIME")
         fi
+        astro deploy $FINAL_DEPLOYMENT_ID --wait --image "${options[@]}"
         echo ::endgroup::
       shell: bash
     - name: DBT Deploy to Astro
       if: ${{ inputs.deploy-type == 'dbt' && steps.bundle-deploy-options.outputs.BUNDLE_DEPLOY == 'true' }}
+      env:
+        ROOT_FOLDER: ${{ inputs.root-folder }}
+        WAIT_TIME: ${{ inputs.wait-time }}
+        FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
+        BUNDLE_OPTIONS: ${{ steps.bundle-deploy-options.outputs.BUNDLE_OPTIONS }}
       run: |
 
         echo ::group::DBT Deploy to Astro
 
-        if [[ "${{ inputs.root-folder }}" != "" ]]; then
-          cd ${{ inputs.root-folder }}
+        if [[ "$ROOT_FOLDER" != "" ]]; then
+          cd "$ROOT_FOLDER"
         fi
 
-        if [[ "${{ inputs.wait-time }}" != "" ]]; then
-          astro dbt deploy ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --wait ${{steps.bundle-deploy-options.outputs.BUNDLE_OPTIONS}} --wait-time "${{ inputs.wait-time }}"
-        else
-          astro dbt deploy ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --wait ${{steps.bundle-deploy-options.outputs.BUNDLE_OPTIONS}}
+        # BUNDLE_OPTIONS holds printf %q-quoted words, so eval only splits them back into an array
+        eval "options=($BUNDLE_OPTIONS)"
+        if [[ "$WAIT_TIME" != "" ]]; then
+          options+=(--wait-time "$WAIT_TIME")
         fi
+        astro dbt deploy $FINAL_DEPLOYMENT_ID --wait "${options[@]}"
         echo ::endgroup::
       shell: bash
     - name: Non-DAG Bundle Deploy to Astro
       if: ${{ inputs.deploy-type == 'non-dags' && steps.bundle-deploy-options.outputs.BUNDLE_DEPLOY == 'true' }}
+      env:
+        ROOT_FOLDER: ${{ inputs.root-folder }}
+        WAIT_TIME: ${{ inputs.wait-time }}
+        FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
+        BUNDLE_OPTIONS: ${{ steps.bundle-deploy-options.outputs.BUNDLE_OPTIONS }}
       run: |
 
         echo ::group::Non-DAG Bundle Deploy to Astro
         # Deploy root-folder as a non-DAG bundle, mounted for reference by DAGs.
 
-        if [[ "${{ inputs.root-folder }}" != "" ]]; then
-          cd ${{ inputs.root-folder }}
+        if [[ "$ROOT_FOLDER" != "" ]]; then
+          cd "$ROOT_FOLDER"
         fi
 
-        if [[ "${{ inputs.wait-time }}" != "" ]]; then
-          astro deploy ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --non-dags --wait ${{steps.bundle-deploy-options.outputs.BUNDLE_OPTIONS}} --wait-time "${{ inputs.wait-time }}"
-        else
-          astro deploy ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --non-dags --wait ${{steps.bundle-deploy-options.outputs.BUNDLE_OPTIONS}}
+        # BUNDLE_OPTIONS holds printf %q-quoted words, so eval only splits them back into an array
+        eval "options=($BUNDLE_OPTIONS)"
+        if [[ "$WAIT_TIME" != "" ]]; then
+          options+=(--wait-time "$WAIT_TIME")
         fi
+        astro deploy $FINAL_DEPLOYMENT_ID --non-dags --wait "${options[@]}"
         echo ::endgroup::
       shell: bash
     - name: Copy Airflow Connections, Variables, and Pools
       if: ${{ inputs.action == 'create-deployment-preview' }}
+      env:
+        COPY_CONNECTIONS: ${{ inputs.copy-connections }}
+        COPY_AIRFLOW_VARIABLES: ${{ inputs.copy-airflow-variables }}
+        COPY_POOLS: ${{ inputs.copy-pools }}
+        ORIGINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.ORIGINAL_DEPLOYMENT_ID }}
+        FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
       run: |
 
         echo ::group::Copy Airflow Connections, Variables, and Pools
-        if [[ ${{ inputs.copy-connections }} == true ]]; then
-          astro deployment connection copy --source-id ${{steps.deployment-preview.outputs.ORIGINAL_DEPLOYMENT_ID}}  --target-id ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}}
+        if [[ "$COPY_CONNECTIONS" == true ]]; then
+          astro deployment connection copy --source-id "$ORIGINAL_DEPLOYMENT_ID" --target-id "$FINAL_DEPLOYMENT_ID"
         fi
-        if [[ ${{ inputs.copy-airflow-variables }} == true ]]; then
-          astro deployment airflow-variable copy --source-id ${{steps.deployment-preview.outputs.ORIGINAL_DEPLOYMENT_ID}} --target-id ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}}
+        if [[ "$COPY_AIRFLOW_VARIABLES" == true ]]; then
+          astro deployment airflow-variable copy --source-id "$ORIGINAL_DEPLOYMENT_ID" --target-id "$FINAL_DEPLOYMENT_ID"
         fi
-        if [[ ${{ inputs.copy-pools }} == true ]]; then
-          astro deployment pool copy --source-id ${{steps.deployment-preview.outputs.ORIGINAL_DEPLOYMENT_ID}} --target-id ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}}
+        if [[ "$COPY_POOLS" == true ]]; then
+          astro deployment pool copy --source-id "$ORIGINAL_DEPLOYMENT_ID" --target-id "$FINAL_DEPLOYMENT_ID"
         fi
         echo ::endgroup::
       shell: bash
     - name: Remove override on Deployment to resume schedule
       if: ${{ inputs.wake-on-deploy == 'true' && inputs.action != 'delete-deployment-preview' && steps.development-mode.outputs.DEVELOPMENT_MODE == 'true' }}
+      env:
+        FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
       run: |
         echo ::group::Remove override on Deployment to resume schedule
-        astro deployment wake-up ${{steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID}} --remove-override --force
+        astro deployment wake-up $FINAL_DEPLOYMENT_ID --remove-override --force
         echo ::endgroup::
       shell: bash
