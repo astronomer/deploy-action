@@ -425,6 +425,14 @@ runs:
           echo "DAGS_DIR=$DAGS_DIR" >> $GITHUB_OUTPUT
         fi
 
+        # changed files are matched against root-folder in repo-relative form, empty when it is the repo root itself
+        ROOT_DIR=${ROOT_FOLDER#./}
+        ROOT_DIR=${ROOT_DIR%/}
+        if [[ "$ROOT_DIR" == "." ]]; then
+          ROOT_DIR=""
+        fi
+        echo "ROOT_DIR=$ROOT_DIR" >> $GITHUB_OUTPUT
+
         # Select workspace if specified
         if [[ "$WORKSPACE" != "" ]]; then
           astro workspace switch "$WORKSPACE"
@@ -645,7 +653,7 @@ runs:
         SKIP_UNCHANGED: ${{ inputs.skip-unchanged }}
         EVENT_BEFORE: ${{ github.event.before }}
         EVENT_AFTER: ${{ github.event.after }}
-        ROOT_FOLDER: ${{ inputs.root-folder }}
+        ROOT_DIR: ${{ steps.deployment-preview.outputs.ROOT_DIR }}
         BUNDLE_TRIGGER_PATHS: ${{ inputs.bundle-trigger-paths }}
         MOUNT_PATH: ${{ inputs.mount-path }}
         NON_DAGS_BUNDLE_TYPE: ${{ inputs.non-dags-bundle-type }}
@@ -657,6 +665,11 @@ runs:
         # don't add a `git fetch` here, it fails on private repos due to persist-credentials: false
         BUNDLE_DEPLOY=false
         files=()
+
+        # a changed submodule is reported as the directory itself
+        in_root_folder() {
+          [[ -z "$ROOT_DIR" || $1 == "$ROOT_DIR" || $1 == "$ROOT_DIR/"* ]]
+        }
 
         # collect bundle-trigger-paths (comma- or newline-separated), trimmed and non-empty
         BUNDLE_TRIGGERS=()
@@ -681,7 +694,7 @@ runs:
         fi
 
         for file in $files; do
-          if [[ $file =~ ^"$ROOT_FOLDER".* ]]; then
+          if in_root_folder "$file"; then
             echo $file is part of configured root folder, so would be triggering a bundle deploy
             BUNDLE_DEPLOY=true
           fi
@@ -755,6 +768,7 @@ runs:
         FINAL_DEPLOYMENT_ID: ${{ steps.deployment-preview.outputs.FINAL_DEPLOYMENT_ID }}
         ROOT_FOLDER: ${{ inputs.root-folder }}
         DAGS_PATH: ${{ inputs.dags-path }}
+        ROOT_DIR: ${{ steps.deployment-preview.outputs.ROOT_DIR }}
         DAGS_DIR: ${{ steps.deployment-preview.outputs.DAGS_DIR }}
       run: |
 
@@ -771,6 +785,11 @@ runs:
         DIFF_UNAVAILABLE=false
         files=()
 
+        # a changed submodule is reported as the directory itself
+        in_root_folder() {
+          [[ -z "$ROOT_DIR" || $1 == "$ROOT_DIR" || $1 == "$ROOT_DIR/"* ]]
+        }
+
         # a changed file counts as a DAG when it sits under the project's dags directory, or under
         # dags-path when the DAGs are served from somewhere else (e.g. one bundle of several in a repo).
         # DAGS_DIR is dags-path in repo-relative form, empty when it is the repo root itself.
@@ -780,6 +799,17 @@ runs:
           else
             [[ $1 == *"dags/"* ]]
           fi
+        }
+
+        # files that Airflow does not read, so infer doesn't build an image for them; list a path in
+        # image-trigger-paths to build the image for it anyway
+        is_non_runtime_file() {
+          case "${1#"${ROOT_DIR:+$ROOT_DIR/}"}" in
+            tests/* | docs/* | .github/* | .agents/* | .claude/* | .cursor/*) return 0 ;;
+            */*) return 1 ;;
+            *.md) return 0 ;;
+            *) return 1 ;;
+          esac
         }
 
         # collect image-trigger-paths (comma- or newline-separated), trimmed and non-empty
@@ -821,12 +851,15 @@ runs:
           done
 
           # dags-path may sit outside root-folder (DAGs deployed independently of the Astro project)
-          if [[ $file =~ ^"$ROOT_FOLDER".* ]] || { [[ -n "$DAGS_PATH" ]] && is_dag_file "$file"; }; then
+          if in_root_folder "$file" || { [[ -n "$DAGS_PATH" ]] && is_dag_file "$file"; }; then
             echo $file is part of the input root folder or dags-path
             SKIP_IMAGE_OR_DAGS_DEPLOY=false
             if [[ "$DEPLOY_TYPE" == 'infer' ]]; then
               if is_dag_file "$file"; then
                 echo $file is part of dags folder
+                DAGS_ONLY_DEPLOY=true
+              elif is_non_runtime_file "$file"; then
+                echo "$file does not need an image build"
                 DAGS_ONLY_DEPLOY=true
               else
                 DAGS_ONLY_DEPLOY=false

@@ -5,6 +5,8 @@
 # Check if the script was invoked with "git diff"
 if [[ "$1" == "diff" ]]; then
   echo "e2e-setup/astro-project/dags/exampledag.py"
+  # Airflow does not read this file, so it must not turn an inferred deploy into an image deploy
+  echo "e2e-setup/astro-project/README.md"
 elif [[ "$1" == "fetch" ]]; then
   echo "Handling git fetch, doing nothing"
 elif [[ "$1" == "cat-file" ]]; then
