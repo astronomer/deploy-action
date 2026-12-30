@@ -15,8 +15,8 @@ This GitHub action runs as a step within a GitHub workflow file. When your CI/CD
 - Checks whether your commit only changed DAG code.
 - Optional. Tests DAG code with `pytest`. See [Run tests with pytest](https://docs.astronomer.io/astro/cli/test-your-astro-project-locally#run-tests-with-pytest).
 - Either runs:
-  - `astro deploy --dags` if the commit only includes DAG code changes,
-  - or `astro deploy` (as well as `astro dev parse`) if the commit includes _any_ non-DAG-code-related changes.
+  - `astro deploy --dags` if the commit only changes DAG code and files that Airflow does not read, such as tests and docs,
+  - or `astro deploy` (as well as `astro dev parse`) if the commit includes _any_ other changes. See [Deploy Type Details](#deploy-type-details).
 
 ## Prerequisites
 
@@ -94,6 +94,7 @@ The following section describe each of the deploy type input value in detail to 
 1. `infer`: In this mode, deploy-action would run through all the file changes:
   - if there are no file changes in the configured root-folder then it skips deploy
   - if there are changes only in `dags/` folder, then it will do a dags deploy
+  - files that Airflow does not read never trigger an image deploy, so a change to only these files, or to these files and `dags/`, also does a dags deploy. They are the `tests/`, `docs/`, `.github/`, `.agents/`, `.claude/` and `.cursor/` directories in the configured root-folder, and Markdown files directly in it. If your DAGs or your image use one of these paths, add it to `image-trigger-paths`
   - otherwise it would do a complete image deploy
 
 2. `image-and-dags`: In this mode, deploy-action would run through all the file changes:
